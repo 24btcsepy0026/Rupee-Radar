@@ -1,5 +1,9 @@
+import os
+import sys
 import pytest
-from backend.services.parser import mask_sensitive_data
+
+sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
+from services.parser import mask_sensitive_data
 
 def test_mask_account_numbers():
     text = "Payment to AC 123456789012 for rent"

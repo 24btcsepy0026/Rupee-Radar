@@ -18,7 +18,7 @@ def _normalize_column(name: str) -> str:
 
 
 def parse_structured_csv(file_path: str) -> list[dict] | None:
-    """Detect common HDFC-style CSV exports and return structured transaction rows."""
+    """Detect common bank CSV exports (HDFC, ICICI, SBI, generic) and return structured rows."""
     try:
         df = pd.read_csv(file_path, on_bad_lines="skip", engine="python")
         df = df.dropna(how="all")
@@ -26,30 +26,66 @@ def parse_structured_csv(file_path: str) -> list[dict] | None:
             return None
 
         column_map = {_normalize_column(col): col for col in df.columns}
-        required = {"date", "narration"}
-        if not required.issubset(column_map):
+
+        date_col = (
+            column_map.get("date")
+            or column_map.get("txn date")
+            or column_map.get("transaction date")
+            or column_map.get("value date")
+        )
+        narration_col = (
+            column_map.get("narration")
+            or column_map.get("description")
+            or column_map.get("particulars")
+            or column_map.get("remarks")
+            or column_map.get("transaction details")
+        )
+        if not date_col or not narration_col:
             return None
 
-        withdrawal_col = column_map.get("withdrawal amt.") or column_map.get("withdrawal amount")
-        deposit_col = column_map.get("deposit amt.") or column_map.get("deposit amount")
-        if not withdrawal_col and not deposit_col:
+        withdrawal_col = (
+            column_map.get("withdrawal amt.")
+            or column_map.get("withdrawal amount")
+            or column_map.get("withdrawal")
+            or column_map.get("debit")
+            or column_map.get("dr")
+        )
+        deposit_col = (
+            column_map.get("deposit amt.")
+            or column_map.get("deposit amount")
+            or column_map.get("deposit")
+            or column_map.get("credit")
+            or column_map.get("cr")
+        )
+        amount_col = column_map.get("amount")
+        type_col = column_map.get("type") or column_map.get("txn type")
+
+        if not withdrawal_col and not deposit_col and not (amount_col and type_col):
             return None
 
         rows: list[dict] = []
-        date_col = column_map["date"]
-        narration_col = column_map["narration"]
-
         for _, row in df.iterrows():
             date_val = row.get(date_col)
             narration_val = row.get(narration_col)
             if pd.isna(date_val) or pd.isna(narration_val):
                 continue
 
+            withdrawal_val = row.get(withdrawal_col) if withdrawal_col else None
+            deposit_val = row.get(deposit_col) if deposit_col else None
+
+            if not withdrawal_col and not deposit_col and amount_col and type_col:
+                txn_type = str(row.get(type_col, "")).strip().upper()
+                amt_val = row.get(amount_col)
+                if txn_type in {"CR", "CREDIT", "DEPOSIT"}:
+                    deposit_val = amt_val
+                else:
+                    withdrawal_val = amt_val
+
             rows.append({
                 "date": str(date_val).strip(),
                 "description": mask_sensitive_data(str(narration_val).strip()),
-                "withdrawal": row.get(withdrawal_col) if withdrawal_col else None,
-                "deposit": row.get(deposit_col) if deposit_col else None,
+                "withdrawal": withdrawal_val,
+                "deposit": deposit_val,
             })
 
         return rows if rows else None
